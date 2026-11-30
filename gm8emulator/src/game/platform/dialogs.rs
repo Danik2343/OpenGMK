@@ -41,16 +41,20 @@ pub fn show_question(text: &str, title: &str) -> Result<bool, String> {
 fn linux_dialog(text: &str, title: &str, question: bool) -> Option<Result<bool, String>> {
     // zenity uses GTK and follows the active display backend, including Wayland.
     // kdialog is a useful alternative on KDE desktops.
-    let mut zenity = Command::new("zenity");
-    zenity.arg(if question { "--question" } else { "--info" })
+    let zenity = Command::new("zenity")
+        .arg(if question { "--question" } else { "--info" })
         .arg(format!("--title={title}"))
-        .arg(format!("--text={text}"));
-    match zenity.status() {
-        Ok(status) if status.success() => return Some(Ok(true)),
-        Ok(status) if question && status.code() == Some(1) => return Some(Ok(false)),
-        Ok(status) if status.code() == Some(5) => {},
-        Ok(status) => return Some(Err(format!("zenity exited with status {status}"))),
-        Err(_) => {},
+        .arg(format!("--text={text}"))
+        .output();
+    if let Ok(output) = zenity {
+        if output.status.success() {
+            return Some(Ok(true));
+        }
+        // zenity uses exit status 1 for an explicit No response. A GTK/display
+        // failure also exits nonzero, but includes diagnostics on stderr.
+        if question && output.status.code() == Some(1) && output.stderr.is_empty() {
+            return Some(Ok(false));
+        }
     }
 
     let mut kdialog = Command::new("kdialog");
@@ -59,13 +63,18 @@ fn linux_dialog(text: &str, title: &str, question: bool) -> Option<Result<bool, 
     } else {
         kdialog.arg("--msgbox");
     }
-    kdialog.arg(text).arg("--title").arg(title);
-    match kdialog.status() {
-        Ok(status) if status.success() => Some(Ok(true)),
-        Ok(status) if question && status.code() == Some(1) => Some(Ok(false)),
-        Ok(status) => Some(Err(format!("kdialog exited with status {status}"))),
-        Err(_) => None,
+    let kdialog = kdialog.arg(text).arg("--title").arg(title).output();
+    if let Ok(output) = kdialog {
+        if output.status.success() {
+            return Some(Ok(true));
+        }
+        if question && output.status.code() == Some(1) && output.stderr.is_empty() {
+            return Some(Ok(false));
+        }
     }
+
+    // Neither graphical helper was usable; let the caller try an interactive TTY.
+    None
 }
 
 #[cfg(windows)]
