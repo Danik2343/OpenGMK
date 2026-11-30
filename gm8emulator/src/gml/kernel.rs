@@ -6852,14 +6852,41 @@ impl Game {
         unimplemented!("Called unimplemented kernel function show_text")
     }
 
-    pub fn show_message(&mut self, _args: &[Value]) -> gml::Result<Value> {
-        // Expected arg count: 1
-        unimplemented!("Called unimplemented kernel function show_message")
+    pub fn show_message(&mut self, args: &[Value]) -> gml::Result<Value> {
+        let (text,) = expect_args!(args, [string])?;
+        match self.play_type {
+            PlayType::Normal => platform::show_message_dialog(&text, &self.window_caption)
+                .map_err(|e| gml::Error::FunctionError("show_message".into(), e.into()))?,
+            PlayType::Record => {
+                platform::show_message_dialog(&text, &self.window_caption)
+                    .map_err(|e| gml::Error::FunctionError("show_message".into(), e.into()))?;
+                self.stored_events.push_back(replay::Event::ShowMessage);
+            },
+            PlayType::Replay => match self.stored_events.pop_front() {
+                Some(replay::Event::ShowMessage) => {},
+                _ => return Err(gml::Error::ReplayError("show_message".into())),
+            },
+        }
+        Ok(Default::default())
     }
 
-    pub fn show_question(&mut self, _args: &[Value]) -> gml::Result<Value> {
-        // Expected arg count: 1
-        unimplemented!("Called unimplemented kernel function show_question")
+    pub fn show_question(&mut self, args: &[Value]) -> gml::Result<Value> {
+        let (text,) = expect_args!(args, [string])?;
+        let answer = match self.play_type {
+            PlayType::Normal => platform::show_question_dialog(&text, &self.window_caption)
+                .map_err(|e| gml::Error::FunctionError("show_question".into(), e.into()))?,
+            PlayType::Record => {
+                let answer = platform::show_question_dialog(&text, &self.window_caption)
+                    .map_err(|e| gml::Error::FunctionError("show_question".into(), e.into()))?;
+                self.stored_events.push_back(replay::Event::ShowQuestion(answer.into()));
+                answer
+            },
+            PlayType::Replay => match self.stored_events.pop_front() {
+                Some(replay::Event::ShowQuestion(answer)) => answer.is_truthy(),
+                _ => return Err(gml::Error::ReplayError("show_question".into())),
+            },
+        };
+        Ok(answer.into())
     }
 
     pub fn show_error(&mut self, args: &[Value]) -> gml::Result<Value> {
